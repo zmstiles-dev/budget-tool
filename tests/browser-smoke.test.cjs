@@ -89,6 +89,78 @@ function createServer() {
     assert.equal(identityPanel.visible, true, 'Authenticated UI must show the current account identity.');
     assert.equal(identityPanel.email, 'captainicebow@gmail.com', 'Authenticated UI must show the verified account email.');
     assert.equal(identityPanel.switchVisible, true, 'Authenticated UI must expose explicit account switching.');
+    const entrySmoke = await page.evaluate(async () => {
+        const service = window.transactionApprovalService;
+        const before = cloneAcceptedState();
+        const revision = cloudRevision;
+        const epoch = acceptedStateEpoch;
+        const reviewBefore = reviewStore.exportReview();
+        const nextTick = () => new Promise(resolve => setTimeout(resolve, 0));
+        const remote = new TransactionReview.ReviewStore();
+        const row = { sourceId: 'split-ui', date: '2026-10-01', description: 'Split source', amount: -12.34, category: 'Restaurants', account: 'Checking' };
+        const [original] = remote.stage([row], { source: 'bank-csv', batchId: 'split-ui' });
+        reviewStore.restoreReview(remote.exportReview());
+        renderReviewInbox();
+        let splitCalls = 0;
+        let saves = 0;
+        let savedRevision;
+        let failSave = true;
+        window.transactionApprovalService = {
+            serverBacked: true,
+            async split(id, parts, currentRevision) {
+                if (currentRevision !== original.revision) throw Error('Incorrect split revision');
+                splitCalls++;
+                return { candidates: remote.split(id, parts) };
+            },
+            async loadReview() { return remote.exportReview(); },
+            async listPending() { return remote.list(); },
+            async saveAcceptedState(state, expectedRevision) {
+                saves++;
+                savedRevision = expectedRevision;
+                if (failSave) throw Error('Synthetic write failure');
+                return { ok: true, revision: expectedRevision + 1, state };
+            }
+        };
+        document.querySelector('button.review-split').click();
+        const splitEditorOpened = getComputedStyle(document.getElementById('splitSection')).display !== 'none';
+        const [first, second] = document.querySelectorAll('#splitRows .split-amt');
+        first.value = '10.00';
+        second.value = '2.33';
+        document.getElementById('confirmSplit').click();
+        await nextTick();
+        const noInvalidSplit = splitCalls === 0;
+        second.value = '2.34';
+        document.getElementById('confirmSplit').click();
+        await nextTick();
+        const splitAmounts = reviewStore.list().map(item => item.amount);
+        const stillPending = reviewStore.list().every(item => item.status === 'pending') && transactions.length === before.transactions.length;
+        document.getElementById('reviewClose').click();
+        document.getElementById('addManualTransaction').click();
+        const manualOpened = document.getElementById('manualTransactionModal').classList.contains('active');
+        document.getElementById('manualDate').value = '2026-04-01';
+        document.getElementById('manualDescription').value = 'Synthetic manual only';
+        document.getElementById('manualAmount').value = '8.51';
+        document.getElementById('manualCategory').value = 'Restaurants';
+        document.getElementById('saveManualTransaction').click();
+        await nextTick();
+        const errorRetainsForm = document.getElementById('manualTransactionModal').classList.contains('active') && transactions.length === before.transactions.length;
+        failSave = false;
+        document.getElementById('saveManualTransaction').click();
+        await nextTick();
+        const added = transactions.find(item => item.description === 'Synthetic manual only');
+        const openedNewMonth = selectedMonth === '2026-04' && document.getElementById('transactionsList').textContent.includes('Synthetic manual only');
+        const historyUnchanged = JSON.stringify(transactions.slice(0, -1)) === JSON.stringify(before.transactions);
+        reviewStore.restoreReview(reviewBefore);
+        restoreAcceptedState(before);
+        cloudRevision = revision;
+        acceptedStateEpoch = epoch;
+        window.transactionApprovalService = service;
+        populateDateFilters();
+        selectMonth('2026-10');
+        renderReviewInbox();
+        return { splitEditorOpened, noInvalidSplit, splitCalls, splitAmounts, stillPending, manualOpened, saves, savedRevision, revision, errorRetainsForm, amount: added?.amount, openedNewMonth, historyUnchanged };
+    });
+    assert.deepEqual(entrySmoke, { splitEditorOpened: true, noInvalidSplit: true, splitCalls: 1, splitAmounts: [-10, -2.34], stillPending: true, manualOpened: true, saves: 2, savedRevision: entrySmoke.revision, revision: entrySmoke.revision, errorRetainsForm: true, amount: -8.51, openedNewMonth: true, historyUnchanged: true });
     const migrationSmoke = await page.evaluate(() => {
         const originalTransactions = transactions;
         const legacy = { date: '2025-02-??', description: 'Synthetic legacy observation', amount: -2.5, category: 'Restaurants', merchant: 'Synthetic merchant', payment_method: 'Test Card', type: 'expense' };
