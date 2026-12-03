@@ -361,7 +361,10 @@
             </div>
 
             <div class="card">
-                <h3>Transactions</h3>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                    <h3>Transactions</h3>
+                    <button class="btn btn-primary" type="button" id="addManualTransaction">+ Add Transaction</button>
+                </div>
                 <div class="filters" style="margin-bottom: 15px;">
                     <select id="transTypeFilter">
                         <option value="all">All Types</option>
@@ -580,6 +583,7 @@
             </div>
             <div id="splitSection" style="display:none;margin-top:15px;padding:15px;background:var(--surface-alt);border-radius:8px;">
                 <h4 style="margin-bottom:10px;">Split Transaction</h4>
+                <p id="splitHint" style="display:none;font-size:0.85rem;color:var(--muted);">Split the saved amount into categories. Each part stays in Review Transactions until you add it.</p>
                 <div id="splitRows"></div>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
                     <span id="splitRemaining" style="font-size:0.9rem;color:var(--muted);"></span>
@@ -606,6 +610,22 @@
                 <button class="btn btn-success" id="saveTransaction">Approve</button>
             </div>
         </div>
+    </div>
+
+    <div class="modal" id="manualTransactionModal" role="dialog" aria-modal="true" aria-labelledby="manualTransactionTitle">
+        <form class="modal-content" id="manualTransactionForm">
+            <h2 id="manualTransactionTitle">Add Transaction</h2>
+            <div class="form-group"><label for="manualDate">Date</label><input type="date" id="manualDate" required></div>
+            <div class="form-group"><label for="manualDescription">Description</label><input id="manualDescription" required></div>
+            <div class="form-group"><label for="manualMerchant">Merchant (optional)</label><input id="manualMerchant"></div>
+            <div class="form-group"><label for="manualAmount">Amount</label><input type="number" id="manualAmount" step="0.01" min="0.01" required></div>
+            <div class="form-group"><label for="manualType">Type</label><select id="manualType"><option value="expense">Expense</option><option value="income">Income</option></select></div>
+            <div class="form-group"><label for="manualCategory">Category</label><select id="manualCategory" required></select></div>
+            <div class="form-group"><label for="manualAccount">Account (optional)</label><input id="manualAccount"></div>
+            <div id="manualTransactionError" role="alert" style="color:var(--danger,#b91c1c);"></div>
+            <button class="btn btn-secondary" type="button" id="cancelManualTransaction">Cancel</button>
+            <button class="btn btn-success" type="submit" id="saveManualTransaction">Add Transaction</button>
+        </form>
     </div>
 
     <div class="modal" id="editTransactionModal">
@@ -2297,6 +2317,77 @@
             }
         }
 
+        const manualForm = document.getElementById('manualTransactionForm');
+        const manualModal = document.getElementById('manualTransactionModal');
+        const manualError = document.getElementById('manualTransactionError');
+        const manualSave = document.getElementById('saveManualTransaction');
+        const manualCancel = document.getElementById('cancelManualTransaction');
+        const manualAdd = document.getElementById('addManualTransaction');
+        let manualAuth = null;
+        function manualField(id) { return document.getElementById(id); }
+        function closeManualTransaction() {
+            if (manualSave.disabled) return;
+            manualModal.classList.remove('active');
+            manualAdd.focus();
+        }
+        manualAdd.addEventListener('click', () => {
+            if (!currentUser) { alert('Sign in before adding a transaction.'); return; }
+            manualAuth = { user: currentUser, generation: authGeneration };
+            manualForm.reset();
+            manualError.textContent = '';
+            const now = new Date();
+            const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+            manualField('manualDate').value = selectedMonth && selectedMonth !== today.slice(0, 7) ? selectedMonth + '-01' : today;
+            manualField('manualCategory').innerHTML = '<option value="">Choose a category…</option>' + categories.map(category => `<option value="${escapeHTML(category.name)}">${escapeHTML(category.name)}</option>`).join('');
+            manualModal.classList.add('active');
+            manualField('manualDescription').focus();
+        });
+        manualCancel.addEventListener('click', closeManualTransaction);
+        manualModal.addEventListener('keydown', event => {
+            if (event.key === 'Escape') closeManualTransaction();
+        });
+        manualForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (manualSave.disabled) return;
+            manualError.textContent = '';
+            const date = TransactionValidation.date(manualField('manualDate').value);
+            const description = manualField('manualDescription').value.trim();
+            const cents = TransactionValidation.minorUnits(manualField('manualAmount').value);
+            const category = manualField('manualCategory').value;
+            const type = manualField('manualType').value;
+            if (!date || !description || !Number.isSafeInteger(cents) || cents <= 0 || !categories.some(item => item.name === category)) {
+                manualError.textContent = 'Enter a date, description, positive amount (up to two decimals), and existing category.';
+                return;
+            }
+            if (!manualAuth || !authLoadCurrent(manualAuth.generation, manualAuth.user) || window.transactionApprovalService?.serverBacked !== true) {
+                manualError.textContent = 'The protected save service is unavailable. Nothing was added.';
+                return;
+            }
+            const account = manualField('manualAccount').value.trim() || 'Unassigned';
+            const merchant = manualField('manualMerchant').value.trim();
+            const before = cloneAcceptedState();
+            const next = cloneAcceptedState();
+            next.transactions.push({ date, description, merchant, amount: (type === 'income' ? cents : -cents) / 100, category, type, account, payment_method: account });
+            const controls = Array.from(manualForm.elements);
+            controls.forEach(control => { control.disabled = true; });
+            try {
+                await commitAcceptedState(next, before);
+                manualModal.classList.remove('active');
+                renderReviewInbox();
+                populateDateFilters();
+                populateCategoryFilters();
+                manualField('transTypeFilter').value = 'all';
+                manualField('transCategoryFilter').value = 'all';
+                initializeCumulativeBanks();
+                selectMonth(date.slice(0, 7));
+                manualAdd.focus();
+            } catch (error) {
+                manualError.textContent = `Could not confirm the save: ${error.message} Refresh before retrying.`;
+            } finally {
+                controls.forEach(control => { control.disabled = false; });
+            }
+        });
+
         async function commitAcceptedTransactionEdit(nextState, previousState, transactionIndex) {
             const before = previousState || cloneAcceptedState();
             const snapshot = JSON.parse(JSON.stringify(nextState));
@@ -3685,7 +3776,7 @@
 
         function setReviewModalBusy(value) {
             categoryModalBusy = value === true;
-            ['saveTransaction', 'reviewSkip', 'reviewReject', 'reviewClose', 'reviewDecisionApprove', 'reviewDecisionReject', 'reviewDecisionHold'].forEach(id => {
+            ['saveTransaction', 'reviewSkip', 'reviewReject', 'reviewClose', 'reviewDecisionApprove', 'reviewDecisionReject', 'reviewDecisionHold', 'splitTransaction', 'confirmSplit', 'addSplitRow'].forEach(id => {
                 const button = document.getElementById(id);
                 if (!button) return;
                 if (categoryModalBusy) {
@@ -3959,16 +4050,9 @@
                     return;
                 }
                 if (button.classList.contains('review-split')) {
-                    const specification = prompt('Split parts as Category:amount, Category:amount (positive amounts; signed direction is preserved)', '');
-                    if (specification === null) return;
-                    const parts = specification.split(',').map(value => value.trim()).filter(Boolean).map(value => {
-                        const separator = value.lastIndexOf(':');
-                        if (separator < 1) throw new Error('Each split part must use Category:amount.');
-                        return { category: value.slice(0, separator).trim(), amount: value.slice(separator + 1).trim() };
-                    });
-                    if (service && service.serverBacked === true) await service.split(id, parts, item.revision);
-                    if (mutationGeneration !== authGeneration || mutationUser !== currentUser) throw new Error('Authentication changed before review split was acknowledged.');
-                    reviewStore.split(id, parts);
+                    openReviewCategoryModal(id);
+                    if (currentReviewModalCandidate()?.id === id) document.getElementById('splitTransaction').click();
+                    return;
                 }
                 renderReviewInbox();
             } catch (error) { alert(error.message); }
@@ -4445,7 +4529,7 @@
             document.getElementById('splitSection').style.display = 'none';
             document.getElementById('splitRows').innerHTML = '';
             document.getElementById('deleteTransaction').style.display = reviewMode ? 'none' : '';
-            document.getElementById('splitTransaction').style.display = reviewMode ? 'none' : '';
+            document.getElementById('splitTransaction').style.display = '';
             document.getElementById('reviewSkip').style.display = reviewMode ? '' : 'none';
             document.getElementById('reviewReject').style.display = reviewMode ? '' : 'none';
             document.getElementById('reviewClose').style.display = reviewMode ? '' : 'none';
@@ -4573,11 +4657,14 @@
         });
 
         document.getElementById('splitTransaction').addEventListener('click', () => {
-            if (categoryModalMode === 'review') return;
+            if (categoryModalBusy) return;
             const section = document.getElementById('splitSection');
             const isHidden = section.style.display === 'none';
             section.style.display = isHidden ? 'block' : 'none';
-            if (isHidden) initSplitRows();
+            if (isHidden) {
+                document.getElementById('splitHint').style.display = categoryModalMode === 'review' ? '' : 'none';
+                initSplitRows();
+            }
         });
 
         document.getElementById('addSplitRow').addEventListener('click', () => {
@@ -4586,8 +4673,9 @@
         });
 
         document.getElementById('confirmSplit').addEventListener('click', () => {
-            if (categoryModalMode === 'review') return;
-            approveSplit();
+            if (categoryModalBusy) return;
+            if (categoryModalMode === 'review') void splitReviewCandidate();
+            else approveSplit();
         });
         document.getElementById('reviewSkip').addEventListener('click', () => {
             if (categoryModalMode !== 'review' || categoryModalBusy) return;
@@ -4613,11 +4701,16 @@
             if (categoryModalMode !== 'review') modal.classList.remove('active');
         });
 
+        function splitSource() {
+            return categoryModalMode === 'review' ? currentReviewModalCandidate()?.candidate : pendingImport[currentTransactionIndex];
+        }
+
         function initSplitRows() {
             const container = document.getElementById('splitRows');
             container.innerHTML = '';
-            const t = pendingImport[currentTransactionIndex];
-            addSplitRow(t.category, Math.abs(t.amount).toFixed(2));
+            const t = splitSource();
+            if (!t) return;
+            addSplitRow(t.category, categoryModalMode === 'review' ? undefined : Math.abs(t.amount).toFixed(2));
             addSplitRow();
             updateSplitRemaining();
         }
@@ -4637,37 +4730,68 @@
         }
 
         function updateSplitRemaining() {
-            const total = Math.abs(pendingImport[currentTransactionIndex].amount);
+            const total = Math.abs(TransactionValidation.minorUnits(splitSource()?.amount));
             const inputs = document.querySelectorAll('#splitRows .split-amt');
             let assigned = 0;
-            inputs.forEach(inp => { assigned += parseFloat(inp.value) || 0; });
+            inputs.forEach(inp => { assigned += TransactionValidation.minorUnits(inp.value) || 0; });
             const remaining = total - assigned;
             const el = document.getElementById('splitRemaining');
-            el.textContent = `Remaining: $${remaining.toFixed(2)}`;
+            el.textContent = `Remaining: $${(remaining / 100).toFixed(2)}`;
             el.style.color = remaining < 0 ? '#e74c3c' : remaining === 0 ? '#27ae60' : '#666';
+        }
+
+        function readSplitParts(minimum) {
+            const parts = [];
+            for (const row of document.querySelectorAll('#splitRows .split-row')) {
+                const category = row.querySelector('.split-cat').value;
+                const raw = row.querySelector('.split-amt').value.trim();
+                if (!raw) continue;
+                const cents = TransactionValidation.minorUnits(raw);
+                if (!categories.some(item => item.name === category) || !Number.isSafeInteger(cents) || cents <= 0) throw new Error('Every filled split row needs a category and positive amount with at most two decimal places.');
+                parts.push({ category, amount: cents / 100 });
+            }
+            if (parts.length < minimum) throw new Error(`Enter at least ${minimum} split amounts.`);
+            return parts;
+        }
+
+        async function splitReviewCandidate() {
+            const current = currentReviewModalCandidate();
+            const service = window.transactionApprovalService;
+            if (!current || categoryModalBusy) return;
+            if (!currentUser || service?.serverBacked !== true) { alert('The protected review service is unavailable.'); return; }
+            const generation = authGeneration;
+            const user = currentUser;
+            const session = categoryModalSession;
+            let submitted = false;
+            try {
+                const parts = readSplitParts(2);
+                TransactionValidation.split(current.candidate.amount, parts.map(part => part.amount));
+                setReviewModalBusy(true);
+                submitted = true;
+                const result = await service.split(current.id, parts, current.candidate.revision);
+                if (!authLoadCurrent(generation, user) || session !== categoryModalSession) return;
+                await loadProtectedReview(generation);
+                if (!authLoadCurrent(generation, user) || session !== categoryModalSession) return;
+                const children = (result.candidates || []).filter(item => reviewStore.get(item.id));
+                if (reviewStore.get(current.id) || !children.length) throw new Error('The refreshed review inbox did not confirm the split.');
+                reviewBatchUnqueue(current.id);
+                categoryModalReviewIds.splice(currentTransactionIndex, 1, ...children.map(item => item.id));
+                showCategoryModal(currentTransactionIndex);
+            } catch (error) {
+                if (authLoadCurrent(generation, user) && session === categoryModalSession) alert(submitted ? `Could not confirm the split: ${error.message} Reload the review inbox before retrying.` : error.message);
+            } finally {
+                if (submitted && authLoadCurrent(generation, user) && session === categoryModalSession) setReviewModalBusy(false);
+            }
         }
 
         function approveSplit() {
             if (categoryModalMode === 'review') return;
             const t = pendingImport[currentTransactionIndex];
-            const rows = document.querySelectorAll('#splitRows .split-row');
-            const splits = [];
-            let invalid = false;
-            rows.forEach(row => {
-                const cat = row.querySelector('.split-cat').value;
-                const raw = row.querySelector('.split-amt').value.trim();
-                if (!raw) return; // An unused extra row is harmless.
-                const cents = TransactionValidation.minorUnits(raw);
-                if (!cat || !Number.isSafeInteger(cents) || cents <= 0) { invalid = true; return; }
-                splits.push({ category: cat, amount: cents / 100 });
-            });
-
-            if (invalid) { alert('Every filled split row needs a category and positive amount with at most two decimal places.'); return; }
-            if (splits.length === 0) return;
-
-            let signedAmounts;
-            try { signedAmounts = TransactionValidation.split(t.amount, splits.map(sp => sp.amount)); }
-            catch (error) { alert(error.message); return; }
+            let splits, signedAmounts;
+            try {
+                splits = readSplitParts(1);
+                signedAmounts = TransactionValidation.split(t.amount, splits.map(sp => sp.amount));
+            } catch (error) { alert(error.message); return; }
 
             splits.forEach((sp, i) => {
                 const newT = { ...t };
