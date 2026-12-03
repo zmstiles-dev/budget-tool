@@ -197,10 +197,15 @@
         .month-calendar-grid button.selected { background:var(--accent);color:white;border-color:var(--accent-hover);font-weight:600; }
         .month-calendar-grid button.no-data { color:var(--muted-light);background:var(--surface-alt); }
         .month-calendar-grid button.no-data:hover { background:var(--surface-hover);color:var(--muted); }
-        .split-row { display:flex;gap:8px;align-items:center;margin-bottom:8px; }
+        .split-row { display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:8px; }
         .split-row select, .split-row input { padding:6px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.85rem; }
-        .split-row select { flex:2; }
-        .split-row input { flex:1; }
+        .split-row select, .split-row input { box-sizing:border-box;min-width:0;width:100%; }
+        .split-footer, .split-actions { display:flex;gap:8px;flex-wrap:wrap; }
+        .split-footer { justify-content:space-between;align-items:center;margin-top:10px; }
+        @media (max-width: 480px) {
+            .split-row { grid-template-columns:minmax(0,1fr) auto; }
+            .split-row select { grid-column:1 / -1; }
+        }
         .split-row button { padding:4px 8px;font-size:0.8rem; }
         .budget-item[draggable="true"] { cursor: grab; }
         .budget-item[draggable="true"]:active { cursor: grabbing; }
@@ -585,9 +590,9 @@
                 <h4 style="margin-bottom:10px;">Split Transaction</h4>
                 <p id="splitHint" style="display:none;font-size:0.85rem;color:var(--muted);">Split the saved amount into categories. Each part stays in Review Transactions until you add it.</p>
                 <div id="splitRows"></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
+                <div class="split-footer">
                     <span id="splitRemaining" style="font-size:0.9rem;color:var(--muted);"></span>
-                    <div style="display:flex;gap:8px;">
+                    <div class="split-actions">
                         <button class="btn btn-secondary" id="addSplitRow" style="padding:5px 12px;font-size:0.85rem;">+ Add Split</button>
                         <button class="btn btn-success" id="confirmSplit" style="padding:5px 12px;font-size:0.85rem;">Confirm Split</button>
                     </div>
