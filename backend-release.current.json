@@ -1,24 +1,24 @@
 {
   "adoption": "clean-commit-before-build",
   "artifact": {
-    "sha256": "1e2f354a063ae44eb161bbbb55862750836f71a0c8e723ffc71bb663209b3f74",
-    "size": 22708014
+    "sha256": "dbd24c19398d88352835381471fcf04e92640a8524b3de29a12580202e9cb4d2",
+    "size": 22708160
   },
-  "deployId": "6aef42a719b719c3af877fcc",
+  "deployId": "6b21a04ad46e76b33ecfd9a3",
   "functionEntryNormalizedSha256": "0d3e3e7fbb54aec3ff0f673c89d0e42501ba850f0efec30bd5b71c11216e16b4",
   "kind": "verified-backend-association",
   "normalization": "UTF-8 CRLF to LF; standalone legacy roster replaced with empty array in transaction-backend.js",
-  "privateReceiptSha256": "cfccee03c316f4ea0c3afbb2819c3872679aa74a3f93daf3a1c94efcd0b77787",
+  "privateReceiptSha256": "1d60c9bc54b7b0c0791897eef33f9737bbfe3e4786f8c35f2874556568d9cc19",
   "rollback": {
     "artifact": {
-      "sha256": "71703c4d4e835eb4992ae7bd64820c05767280650c77526c1af85823725d95df",
-      "size": 22706860
+      "sha256": "1e2f354a063ae44eb161bbbb55862750836f71a0c8e723ffc71bb663209b3f74",
+      "size": 22708014
     },
-    "deployId": "6aee92fb4553792f304d7c03"
+    "deployId": "6aef42a719b719c3af877fcc"
   },
   "runtimeFiles": {
     "production-service.js": "7c9a496a8ba3e072dc1d982cd299377f968836ba347a3f4081388522308fcd9b",
-    "transaction-backend.js": "325ef6db0bf65dd2235920c2827ab71d4aeef4ed43b36aa862c46d07ca5dea27",
+    "transaction-backend.js": "bd10939c2eb14928161c7dcbf84b402296f514234e3d2d89b787adb55715817a",
     "transaction-config.js": "d1694d124584ecb06006a17bacb6c4e4c24eee0102966fbb3222d257f1fa39d5",
     "transaction-review.js": "302142c6b319cbf42efc2aebe77a3852c75fd598038eb1bba016a148af45553c",
     "transaction-service.js": "2875414a591b613f8bdf119a9a917145a548835ffc34318443633ebf00cdcf90"
@@ -26,5 +26,5 @@
   "schemaVersion": 1,
   "siteHost": "stiles-budget-tool.netlify.app",
   "siteId": "a429bdf1-47c9-4bb0-9e9d-7f5cdf8d416d",
-  "sourceCommit": "b8364809c92827863f7bb6fbc6e03a4c24f73aa5"
+  "sourceCommit": "e476dc7d966f9234926218c24c6a0484d941e4e2"
 }
