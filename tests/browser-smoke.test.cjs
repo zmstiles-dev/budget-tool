@@ -268,6 +268,178 @@ function createServer() {
         return result;
     });
     assert.deepEqual(acceptedTransactionEditSmoke, { callCount: 1, index: 0, patchCategory: 'Food', revision: 0, category: 'Food', modalClosed: true }, 'Saved transaction edits must use the targeted revision-bound endpoint.');
+    const acceptedTransactionSplitSmoke = await page.evaluate(async () => {
+        const originalService = window.transactionApprovalService;
+        const originalState = cloneAcceptedState();
+        const originalRevision = cloudRevision;
+        const originalEpoch = acceptedStateEpoch;
+        const originalCategories = categories;
+        const splitCategories = [
+            { name: 'Household', type: 'expense', color: '#2ecc71' },
+            { name: 'Hobbies', type: 'expense', color: '#f39c12' },
+            { name: 'Income', type: 'income', color: '#3498db' }
+        ];
+        categories = [...categories, ...splitCategories];
+        const source = {
+            id: 'plaid:synthetic:checking:provider-split@sha256:synthetic-original',
+            source: 'bank-provider',
+            sourceIdentity: 'plaid:synthetic:checking:provider-split',
+            sourceRevision: 'sha256:synthetic-original',
+            sourceOriginal: {
+                source: 'bank-provider',
+                sourceIdentity: 'plaid:synthetic:checking:provider-split',
+                sourceRevision: 'sha256:synthetic-original',
+                providerTransactionId: 'provider-split',
+                providerAccountId: 'synthetic-account',
+                providerConnectionKey: 'synthetic'
+            },
+            providerTransactionId: 'provider-split',
+            providerAccountId: 'synthetic-account',
+            providerConnectionKey: 'synthetic',
+            date: '2026-10-02',
+            description: 'Synthetic hardware store',
+            merchant: 'Synthetic hardware store',
+            amount: -51.25,
+            category: 'Restaurants',
+            account: 'Checking',
+            payment_method: 'Checking',
+            type: 'expense',
+            status: 'approved'
+        };
+        restoreAcceptedState({
+            transactions: [source],
+            categories,
+            budgets: {},
+            merchantDefaults: {},
+            categoryGroups: [],
+            categoryColors: {},
+            categoryOrder: []
+        });
+        const savedStates = [];
+        let failSave = true;
+        window.transactionApprovalService = {
+            serverBacked: true,
+            async saveAcceptedState(state, expectedRevision) {
+                savedStates.push({ state: JSON.parse(JSON.stringify(state)), expectedRevision });
+                if (failSave) throw Error('Synthetic split write failure');
+                return { ok: true, revision: expectedRevision + 1, state: JSON.parse(JSON.stringify(state)) };
+            }
+        };
+        const nextTick = () => new Promise(resolve => setTimeout(resolve, 0));
+        openEditModal(0);
+        document.getElementById('editTransDescription').value = 'Unsaved synthetic edit';
+        document.getElementById('editTransSplit').click();
+        const unsavedSplitBlocked = getComputedStyle(document.getElementById('editSplitSection')).display === 'none' && !document.getElementById('editTransAmount').disabled;
+        document.getElementById('editTransCancel').click();
+        openEditModal(0);
+        document.getElementById('editTransSplit').click();
+        const splitOpened = getComputedStyle(document.getElementById('editSplitSection')).display !== 'none';
+        const editorLocked = document.getElementById('editTransAmount').disabled && document.getElementById('editTransSave').disabled;
+        const rows = document.querySelectorAll('#editSplitRows .edit-split-row');
+        rows[0].querySelector('.edit-split-cat').value = 'Household';
+        rows[0].querySelector('.edit-split-amt').value = '35.00';
+        rows[1].querySelector('.edit-split-cat').value = 'Hobbies';
+        rows[1].querySelector('.edit-split-amt').value = '16.24';
+        document.getElementById('editConfirmSplit').click();
+        await nextTick();
+        const invalid = { saveCalls: savedStates.length, transactionCount: transactions.length, amount: transactions[0].amount, modalOpen: document.getElementById('editTransactionModal').classList.contains('active') };
+        rows[1].querySelector('.edit-split-amt').value = '16.25';
+        rows[0].querySelector('.edit-split-cat').value = 'Income';
+        document.getElementById('editConfirmSplit').click();
+        await nextTick();
+        const typeMismatch = { saveCalls: savedStates.length, transactionCount: transactions.length, amount: transactions[0].amount, modalOpen: document.getElementById('editTransactionModal').classList.contains('active') };
+        rows[0].querySelector('.edit-split-cat').value = 'Household';
+        document.getElementById('editConfirmSplit').click();
+        await nextTick();
+        const failed = { saveCalls: savedStates.length, transactionCount: transactions.length, amount: transactions[0].amount, modalOpen: document.getElementById('editTransactionModal').classList.contains('active'), fieldsLocked: document.getElementById('editTransAmount').disabled };
+        failSave = false;
+        document.getElementById('editConfirmSplit').click();
+        await nextTick();
+        openEditModal(0);
+        document.getElementById('editTransSplit').click();
+        const collisionRows = document.querySelectorAll('#editSplitRows .edit-split-row');
+        collisionRows[0].querySelector('.edit-split-cat').value = 'Household';
+        collisionRows[0].querySelector('.edit-split-amt').value = '20.00';
+        collisionRows[1].querySelector('.edit-split-cat').value = 'Hobbies';
+        collisionRows[1].querySelector('.edit-split-amt').value = '15.00';
+        document.getElementById('editConfirmSplit').click();
+        await nextTick();
+        const positiveSource = {
+            id: 'synthetic-positive-expense',
+            date: '2026-10-03',
+            description: 'Synthetic positive expense',
+            merchant: 'Synthetic merchant',
+            amount: 12.40,
+            category: 'Restaurants',
+            account: 'Checking',
+            payment_method: 'Checking',
+            type: 'expense'
+        };
+        const afterNegative = cloneAcceptedState();
+        afterNegative.transactions.push(positiveSource);
+        restoreAcceptedState(afterNegative);
+        openEditModal(3);
+        document.getElementById('editTransSplit').click();
+        const positiveRows = document.querySelectorAll('#editSplitRows .edit-split-row');
+        positiveRows[0].querySelector('.edit-split-cat').value = 'Household';
+        positiveRows[0].querySelector('.edit-split-amt').value = '5.40';
+        positiveRows[1].querySelector('.edit-split-cat').value = 'Hobbies';
+        positiveRows[1].querySelector('.edit-split-amt').value = '7.00';
+        document.getElementById('editConfirmSplit').click();
+        await nextTick();
+        const first = transactions[0];
+        const second = transactions[1];
+        const positiveSplit = { amounts: transactions.slice(3).map(item => item.amount), totalCents: transactions.slice(3).reduce((sum, item) => sum + TransactionValidation.minorUnits(item.amount), 0) };
+        const negativeLineage = transactions.filter(item => item.sourceIdentity === source.sourceIdentity || item.parentSourceIdentity === source.sourceIdentity);
+        const result = {
+            splitOpened,
+            unsavedSplitBlocked,
+            editorLocked,
+            invalid,
+            typeMismatch,
+            failed,
+            saveCalls: savedStates.length,
+            expectedRevisions: savedStates.map(item => item.expectedRevision),
+            amounts: transactions.slice(0, 2).map(item => item.amount),
+            totalCents: transactions.slice(0, 2).reduce((sum, item) => sum + TransactionValidation.minorUnits(item.amount), 0),
+            categories: transactions.slice(0, 2).map(item => item.category),
+            negativeLineageCents: negativeLineage.reduce((sum, item) => sum + TransactionValidation.minorUnits(item.amount), 0),
+            positiveSplit,
+            firstIdentityPreserved: first && first.sourceIdentity === source.sourceIdentity && first.sourceRevision === source.sourceRevision && first.id === source.id,
+            providerTrackingPreserved: first && first.providerTransactionId === source.providerTransactionId && first.sourceOriginal && first.sourceOriginal.providerTransactionId === source.sourceOriginal.providerTransactionId,
+            childParentLinked: second && second.parentSourceIdentity === source.sourceIdentity && second.parentSourceRevision === source.sourceRevision,
+            childIdentity: second && second.id,
+            collisionSiblingIdentity: transactions[2] && transactions[2].id,
+            modalClosed: !document.getElementById('editTransactionModal').classList.contains('active')
+        };
+        restoreAcceptedState(originalState);
+        cloudRevision = originalRevision;
+        acceptedStateEpoch = originalEpoch;
+        categories = originalCategories;
+        window.transactionApprovalService = originalService;
+        return result;
+    });
+    assert.deepEqual(acceptedTransactionSplitSmoke, {
+        splitOpened: true,
+        unsavedSplitBlocked: true,
+        editorLocked: true,
+        invalid: { saveCalls: 0, transactionCount: 1, amount: -51.25, modalOpen: true },
+        typeMismatch: { saveCalls: 0, transactionCount: 1, amount: -51.25, modalOpen: true },
+        failed: { saveCalls: 1, transactionCount: 1, amount: -51.25, modalOpen: true, fieldsLocked: true },
+        saveCalls: 4,
+        expectedRevisions: [0, 0, 1, 2],
+        amounts: [-20, -15],
+        totalCents: -3500,
+        categories: ['Household', 'Hobbies'],
+        negativeLineageCents: -5125,
+        positiveSplit: { amounts: [5.4, 7], totalCents: 1240 },
+        firstIdentityPreserved: true,
+        providerTrackingPreserved: true,
+        childParentLinked: true,
+        childIdentity: 'plaid:synthetic:checking:provider-split/split/3@sha256:synthetic-original.3',
+        collisionSiblingIdentity: 'plaid:synthetic:checking:provider-split/split/2@sha256:synthetic-original.2',
+        modalClosed: true
+    }, 'Accepted transaction splits must validate exact totals, save atomically, preserve provider identity, and keep children linked.');
     const staleEditorSmoke = await page.evaluate(async () => {
         const originalService = window.transactionApprovalService;
         const originalState = cloneAcceptedState();
