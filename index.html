@@ -607,7 +607,7 @@
                 </div>
                 <div id="reviewDecisionReason" style="margin-top:8px;color:var(--muted);font-size:0.85rem;"></div>
             </div>
-            <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
+            <div style="display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 20px;">
                 <button class="btn btn-danger" id="deleteTransaction">Delete</button>
                 <button class="btn btn-secondary" id="splitTransaction">Split</button>
                 <button class="btn btn-secondary" id="reviewSkip" style="display:none;">Hold &amp; next</button>
@@ -667,8 +667,21 @@
                 <label>Account</label>
                 <input type="text" id="editTransAccount" style="width:100%;padding:8px;border:1px solid var(--border-strong);border-radius:4px;">
             </div>
-            <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
+            <div id="editSplitSection" style="display:none;margin-top:15px;padding:15px;background:var(--surface-alt);border-radius:8px;">
+                <h4 style="margin-bottom:10px;">Split saved transaction</h4>
+                <p style="font-size:0.85rem;color:var(--muted);">Choose categories and amounts that add up to the original total. The saved transaction stays linked for future syncs.</p>
+                <div id="editSplitRows"></div>
+                <div class="split-footer">
+                    <span id="editSplitRemaining" style="font-size:0.9rem;color:var(--muted);"></span>
+                    <div class="split-actions">
+                        <button class="btn btn-secondary" id="editAddSplitRow" type="button" style="padding:5px 12px;font-size:0.85rem;">+ Add Split</button>
+                        <button class="btn btn-success" id="editConfirmSplit" type="button" style="padding:5px 12px;font-size:0.85rem;">Confirm Split</button>
+                    </div>
+                </div>
+            </div>
+            <div style="display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 20px;">
                 <button class="btn btn-danger" id="editTransDelete">Delete</button>
+                <button class="btn btn-secondary" id="editTransSplit" type="button">Split</button>
                 <button class="btn btn-secondary" id="editTransCancel">Cancel</button>
                 <button class="btn btn-success" id="editTransSave">Save</button>
             </div>
@@ -2443,6 +2456,167 @@
             }
         }
 
+        function acceptedSplitSource() {
+            return editingTransactionIndex >= 0 ? transactions[editingTransactionIndex] : null;
+        }
+
+        function initAcceptedSplitRows() {
+            const container = document.getElementById('editSplitRows');
+            container.innerHTML = '';
+            const source = acceptedSplitSource();
+            if (!source) return;
+            addAcceptedSplitRow(source.category, Math.abs(Number(source.amount)).toFixed(2));
+            addAcceptedSplitRow();
+            updateAcceptedSplitRemaining();
+        }
+
+        function addAcceptedSplitRow(category, amount) {
+            const container = document.getElementById('editSplitRows');
+            const row = document.createElement('div');
+            row.className = 'split-row edit-split-row';
+            row.innerHTML = `
+                <select class="edit-split-cat"><option value="">Choose a category…</option>${categories.map(c => `<option value="${escapeHTML(c.name)}">${escapeHTML(c.name)}</option>`).join('')}</select>
+                <input type="number" step="0.01" class="edit-split-amt" placeholder="0.00" value="${amount || ''}">
+                <button class="btn btn-danger" type="button" aria-label="Remove split" style="padding:4px 8px;font-size:0.8rem;">&times;</button>
+            `;
+            if (category && categories.some(item => item && item.name === category)) row.querySelector('.edit-split-cat').value = category;
+            row.querySelector('.edit-split-amt').addEventListener('input', updateAcceptedSplitRemaining);
+            row.querySelector('button').addEventListener('click', () => { row.remove(); updateAcceptedSplitRemaining(); });
+            container.appendChild(row);
+        }
+
+        function updateAcceptedSplitRemaining() {
+            const source = acceptedSplitSource();
+            const total = Math.abs(TransactionValidation.minorUnits(source && source.amount));
+            let assigned = 0;
+            document.querySelectorAll('#editSplitRows .edit-split-amt').forEach(input => {
+                const cents = TransactionValidation.minorUnits(input.value);
+                if (Number.isSafeInteger(cents) && cents > 0) assigned += cents;
+            });
+            const remaining = Number.isSafeInteger(total) ? total - assigned : 0;
+            const element = document.getElementById('editSplitRemaining');
+            element.textContent = `Remaining: $${(remaining / 100).toFixed(2)}`;
+            element.style.color = remaining < 0 ? '#e74c3c' : remaining === 0 ? '#27ae60' : '#666';
+        }
+
+        function readAcceptedSplitParts() {
+            const source = acceptedSplitSource();
+            const parts = [];
+            for (const row of document.querySelectorAll('#editSplitRows .edit-split-row')) {
+                const category = row.querySelector('.edit-split-cat').value;
+                const raw = row.querySelector('.edit-split-amt').value.trim();
+                if (!raw) continue;
+                const cents = TransactionValidation.minorUnits(raw);
+                const categoryInfo = categories.find(item => item && item.name === category);
+                if (!categoryInfo || !Number.isSafeInteger(cents) || cents <= 0) {
+                    throw new Error('Every filled split row needs an existing category and positive amount with at most two decimal places.');
+                }
+                const transactionType = source && source.type === 'income' ? 'income' : 'expense';
+                const categoryType = categoryInfo.type === 'income' || categoryInfo.name === 'Income' ? 'income' : 'expense';
+                if (categoryType !== transactionType) throw new Error('Split parts must use categories matching the transaction type.');
+                parts.push({ category, amount: cents / 100 });
+            }
+            if (parts.length < 2) throw new Error('Enter at least two split amounts.');
+            return parts;
+        }
+
+        function acceptedSplitTransactions(source, parts, existingTransactions) {
+            const signedAmounts = TransactionValidation.split(source.amount, parts.map(part => part.amount));
+            const sourceIdentity = String(source.sourceIdentity || '').trim();
+            const sourceRevision = String(source.sourceRevision || '').trim();
+            const occupied = new Set((existingTransactions || []).map(item => `${String(item && item.sourceIdentity || '').trim()}@${String(item && item.sourceRevision || '').trim()}`));
+            const occupiedIds = new Set((existingTransactions || []).map(item => String(item && item.id || '').trim()).filter(Boolean));
+            const parentIdentity = String(source.parentSourceIdentity || '').trim() || sourceIdentity;
+            const parentRevision = String(source.parentSourceRevision || '').trim() || sourceRevision;
+            return parts.map((part, index) => {
+                const transaction = JSON.parse(JSON.stringify(source));
+                transaction.amount = signedAmounts[index];
+                transaction.category = part.category;
+                if (index > 0) transaction.description = `${source.description} (split ${index + 1})`;
+                if (index > 0 && sourceIdentity && sourceRevision) {
+                    let suffix = index + 1;
+                    let childIdentity = `${sourceIdentity}/split/${suffix}`;
+                    let childRevision = `${sourceRevision}.${suffix}`;
+                    while (occupied.has(`${childIdentity}@${childRevision}`) || occupiedIds.has(`${childIdentity}@${childRevision}`)) {
+                        suffix += 1;
+                        childIdentity = `${sourceIdentity}/split/${suffix}`;
+                        childRevision = `${sourceRevision}.${suffix}`;
+                    }
+                    transaction.sourceIdentity = childIdentity;
+                    transaction.sourceRevision = childRevision;
+                    transaction.id = `${transaction.sourceIdentity}@${transaction.sourceRevision}`;
+                    transaction.parentSourceIdentity = parentIdentity;
+                    transaction.parentSourceRevision = parentRevision;
+                    occupied.add(transaction.id);
+                    occupiedIds.add(transaction.id);
+                } else if (index > 0 && source.id) {
+                    let suffix = index + 1;
+                    let childId = `${source.id}/split/${suffix}`;
+                    while (occupiedIds.has(childId)) { suffix += 1; childId = `${source.id}/split/${suffix}`; }
+                    transaction.id = childId;
+                    occupiedIds.add(childId);
+                }
+                return transaction;
+            });
+        }
+
+        function acceptedEditFormHasChanges(source) {
+            if (!source) return false;
+            const amountCents = TransactionValidation.minorUnits(document.getElementById('editTransAmount').value);
+            if (!Number.isSafeInteger(amountCents) || amountCents !== TransactionValidation.minorUnits(source.amount)) return true;
+            return document.getElementById('editTransDate').value !== String(source.date || '')
+                || document.getElementById('editTransDescription').value.trim() !== String(source.description || '')
+                || document.getElementById('editTransMerchant').value.trim() !== String(source.merchant || '')
+                || document.getElementById('editTransCategory').value !== String(source.category || '')
+                || document.getElementById('editTransAccount').value.trim() !== String(source.account || source.payment_method || '')
+                || document.getElementById('editTransType').value !== String(source.type || 'expense');
+        }
+
+        function setAcceptedSplitEditorLocked(locked) {
+            ['editTransDate', 'editTransDescription', 'editTransMerchant', 'editTransAmount', 'editTransType', 'editTransCategory', 'editTransAccount', 'editTransSave', 'editTransDelete']
+                .forEach(id => { const element = document.getElementById(id); if (element) element.disabled = locked; });
+        }
+
+        async function splitAcceptedTransaction() {
+            if (editingTransactionIndex < 0) return;
+            if (!editingTransactionExpected || !sameTransactionSnapshot(transactions[editingTransactionIndex], editingTransactionExpected)) {
+                alert('Split failed: Transaction changed while the editor was open; reload before splitting.');
+                return;
+            }
+            const previous = cloneAcceptedState();
+            const source = previous.transactions[editingTransactionIndex];
+            if (!source) return;
+            let parts;
+            let children;
+            try {
+                parts = readAcceptedSplitParts();
+                children = acceptedSplitTransactions(source, parts, previous.transactions);
+            } catch (error) {
+                alert(error.message);
+                return;
+            }
+            const next = JSON.parse(JSON.stringify(previous));
+            next.transactions.splice(editingTransactionIndex, 1, ...children);
+            const controls = ['editTransSplit', 'editConfirmSplit', 'editAddSplitRow', 'editTransSave', 'editTransDelete', 'editTransCancel']
+                .map(id => document.getElementById(id)).filter(Boolean);
+            controls.forEach(control => { control.disabled = true; });
+            try {
+                await commitAcceptedState(next, previous);
+                document.getElementById('editTransactionModal').classList.remove('active');
+                editingTransactionExpected = null;
+                editingTransactionSplitOpen = false;
+                document.getElementById('editSplitRows').innerHTML = '';
+                populateDateFilters();
+                initializeCumulativeBanks();
+                renderAll();
+            } catch (error) {
+                alert('Split failed: ' + error.message);
+            } finally {
+                controls.forEach(control => { control.disabled = false; });
+                setAcceptedSplitEditorLocked(editingTransactionSplitOpen);
+            }
+        }
+
         function stableTransactionValue(value) {
             if (Array.isArray(value)) return value.map(stableTransactionValue);
             if (value && typeof value === 'object') {
@@ -2645,12 +2819,14 @@
 
         let editingTransactionIndex = -1;
         let editingTransactionExpected = null;
+        let editingTransactionSplitOpen = false;
 
         function openEditModal(index) {
             const t = transactions[index];
             if (!t) return;
             editingTransactionIndex = index;
             editingTransactionExpected = JSON.parse(JSON.stringify(t));
+            editingTransactionSplitOpen = false;
 
             document.getElementById('editTransDate').value = t.date || '';
             document.getElementById('editTransDescription').value = t.description || '';
@@ -2667,13 +2843,38 @@
                 categorySelect.value = t.category;
             }
 
+            document.getElementById('editSplitSection').style.display = 'none';
+            document.getElementById('editSplitRows').innerHTML = '';
+            document.getElementById('editSplitRemaining').textContent = '';
+            setAcceptedSplitEditorLocked(false);
+
             document.getElementById('editTransactionModal').classList.add('active');
         }
 
         document.getElementById('editTransCancel').addEventListener('click', () => {
             document.getElementById('editTransactionModal').classList.remove('active');
             editingTransactionExpected = null;
+            editingTransactionSplitOpen = false;
+            setAcceptedSplitEditorLocked(false);
         });
+
+        document.getElementById('editTransSplit').addEventListener('click', () => {
+            if (editingTransactionIndex < 0) return;
+            if (acceptedEditFormHasChanges(editingTransactionExpected)) {
+                alert('Save or cancel your edits before splitting this transaction.');
+                return;
+            }
+            const section = document.getElementById('editSplitSection');
+            editingTransactionSplitOpen = section.style.display === 'none';
+            section.style.display = editingTransactionSplitOpen ? 'block' : 'none';
+            setAcceptedSplitEditorLocked(editingTransactionSplitOpen);
+            if (editingTransactionSplitOpen) initAcceptedSplitRows();
+        });
+        document.getElementById('editAddSplitRow').addEventListener('click', () => {
+            addAcceptedSplitRow();
+            updateAcceptedSplitRemaining();
+        });
+        document.getElementById('editConfirmSplit').addEventListener('click', () => { void splitAcceptedTransaction(); });
 
         document.getElementById('editTransDelete').addEventListener('click', async () => {
             if (editingTransactionIndex < 0) return;
