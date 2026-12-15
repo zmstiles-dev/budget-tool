@@ -630,7 +630,12 @@
             try {
                 review.validateSnapshot(acceptedStateValidationSnapshot(source, [transaction]));
             } catch (_) {
-                const legacyIndex = remainingExistingRows.findIndex(existing => sameSerialized(existing, transaction));
+                // Legacy accepted rows may arrive through the browser's shared
+                // snapshot or the protected canonical document with a
+                // different object-key order. Compare their values
+                // recursively while retaining multiset consumption so a
+                // caller cannot duplicate or alter an opaque row.
+                const legacyIndex = remainingExistingRows.findIndex(existing => sameStableSerialized(existing, transaction));
                 if (legacyIndex < 0) throw new Error(`Accepted transaction ${index + 1} is invalid or changed.`);
                 remainingExistingRows.splice(legacyIndex, 1);
             }

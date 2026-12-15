@@ -262,10 +262,15 @@ const settingsSave = await legacyBackend.saveAcceptedState(auth, { ...legacyCano
 assert.equal(settingsSave.ok, true);
 assert.deepEqual(settingsSave.state.transactions, [legacyRow]);
 assert.deepEqual(settingsSave.state.budgets, { Restaurants: { '2026-10': 20 } });
-const metadataRevision = settingsSave.revision;
-assert.throws(() => legacyBackend.saveAcceptedState(auth, { ...settingsSave.state, budgets: { Restaurants: { invalidMonth: 20 } } }, metadataRevision), /budgets are invalid/);
-assert.throws(() => legacyBackend.saveAcceptedState(auth, { ...settingsSave.state, categoryColors: { Restaurants: 'not-a-color' } }, metadataRevision), /category colors are invalid/);
-assert.throws(() => legacyBackend.saveAcceptedState(auth, { ...settingsSave.state, merchantDefaults: { accessToken: 'must-not-persist' } }, metadataRevision), /credentials or provider tokens/);
+const reorderedLegacyRow = Object.fromEntries(Object.entries(legacyRow).reverse());
+const reorderedLegacySave = await legacyBackend.saveAcceptedState(auth, { ...settingsSave.state, transactions: [reorderedLegacyRow] }, settingsSave.revision);
+assert.equal(reorderedLegacySave.ok, true, 'An untouched opaque legacy row must survive a key-order-only canonicalization.');
+assert.deepEqual(reorderedLegacySave.state.transactions, [reorderedLegacyRow]);
+const metadataRevision = reorderedLegacySave.revision;
+assert.throws(() => legacyBackend.saveAcceptedState(auth, { ...reorderedLegacySave.state, transactions: [{ ...reorderedLegacyRow, description: 'Changed legacy value' }] }, metadataRevision), /invalid or changed/, 'A changed opaque legacy row must still be rejected.');
+assert.throws(() => legacyBackend.saveAcceptedState(auth, { ...reorderedLegacySave.state, budgets: { Restaurants: { invalidMonth: 20 } } }, metadataRevision), /budgets are invalid/);
+assert.throws(() => legacyBackend.saveAcceptedState(auth, { ...reorderedLegacySave.state, categoryColors: { Restaurants: 'not-a-color' } }, metadataRevision), /category colors are invalid/);
+assert.throws(() => legacyBackend.saveAcceptedState(auth, { ...reorderedLegacySave.state, merchantDefaults: { accessToken: 'must-not-persist' } }, metadataRevision), /credentials or provider tokens/);
 assert.equal((await legacyBackend.exportState(auth)).revision, metadataRevision);
 
 // A targeted accepted edit validates only the requested row. This lets a
@@ -342,8 +347,8 @@ await merchantDefaultsHandler({ method: 'POST', url: '/accepted-transaction', he
 assert.equal(targetedRouteResponse.statusCode, 200, 'The targeted accepted-transaction route must acknowledge a valid category edit.');
 assert.equal(JSON.parse(targetedRouteResponse.body).state.transactions[0].category, 'Other');
 
-assert.throws(() => legacyBackend.replaceAccepted(auth, legacyCanonical, settingsSave.revision), /Backup transaction 1 is invalid/);
-const historicalRestore = await legacyBackend.replaceAccepted(auth, { ...legacyCanonical, acceptedHistoryDateCompatibility: true }, settingsSave.revision);
+assert.throws(() => legacyBackend.replaceAccepted(auth, legacyCanonical, metadataRevision), /Backup transaction 1 is invalid/);
+const historicalRestore = await legacyBackend.replaceAccepted(auth, { ...legacyCanonical, acceptedHistoryDateCompatibility: true }, metadataRevision);
 assert.equal(historicalRestore.ok, true);
 assert.equal(historicalRestore.state.transactions[0].date, '2023-02-30');
 assert.equal(Object.prototype.hasOwnProperty.call(historicalRestore.state, 'acceptedHistoryDateCompatibility'), false);
